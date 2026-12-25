@@ -58,6 +58,7 @@ export function mount(): void {
   wireToolbar();
   wireTabs();
   wireConvert();
+  wireClipboard();
   subscribeEgress(renderPrivacyChips);
   state.subscribe(onStateChange);
   renderPrivacyChips();
@@ -79,6 +80,7 @@ function layout(): string {
     <nav class="tabs" id="tabs" aria-label="Mode">
       <button class="tab active" data-tab="editor">Edit PDF</button>
       <button class="tab" data-tab="convert">Convert</button>
+      <button class="tab" data-tab="clipboard">Clipboard</button>
     </nav>
     <div class="chips" id="chips"></div>
   </header>
@@ -166,6 +168,38 @@ function layout(): string {
       <section class="panel">
         <h3>Loaded for conversion</h3>
         <div id="csession"><p class="muted">Nothing loaded. Memory is empty.</p></div>
+      </section>
+    </aside>
+  </main>
+
+  <main class="shell" id="view-clipboard" hidden>
+    <section class="viewer" id="clipboard-main">
+      <div class="dropzone" id="clip-dropzone">
+        <h2>Ephemeral Clipboard</h2>
+        <p>Press <strong>Ctrl+V</strong> anywhere here to paste text, screenshots, or files — or drop files below.</p>
+        <label class="file-label"><input type="file" id="clip-file" multiple hidden />Choose files</label>
+        <div class="clip-text-entry" style="margin-top: 14px; display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 520px;">
+          <textarea id="clip-text-input" rows="3" placeholder="Or type / paste text here..." style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.15); background: rgba(0,0,0,0.25); color: inherit; font-family: inherit; resize: vertical;"></textarea>
+          <div style="display: flex; gap: 8px; justify-content: flex-end;">
+            <button id="clip-add-text" class="primary" type="button">Add Text</button>
+          </div>
+        </div>
+        <p class="muted small" style="margin-top: 10px;">
+          Stored in this tab's RAM only. Nothing is saved to cloud or disk. Refresh or close the tab and everything is wiped.
+        </p>
+      </div>
+      <div id="clip-list" style="display: flex; flex-direction: column; gap: 12px; margin-top: 16px;"></div>
+    </section>
+
+    <aside class="side">
+      <section class="panel">
+        <h3>Memory-Only Guarantee</h3>
+        <p class="muted small">Items live strictly in JavaScript memory (<code>Uint8Array</code> &amp; strings). No <code>localStorage</code>, no <code>IndexedDB</code>, no server.</p>
+        <button id="clip-clear-all" class="danger" type="button" style="margin-top: 10px; width: 100%;">Wipe Clipboard Memory</button>
+      </section>
+      <section class="panel">
+        <h3>Clipboard Status</h3>
+        <div id="clip-summary"><p class="muted">0 items in memory.</p></div>
       </section>
     </aside>
   </main>
@@ -688,15 +722,23 @@ function onStateChange(): void {
 function wireTabs(): void {
   document.querySelectorAll<HTMLButtonElement>('#tabs .tab').forEach((tab) => {
     tab.addEventListener('click', () => {
-      const which = tab.dataset.tab as 'editor' | 'convert';
+      const which = tab.dataset.tab as 'editor' | 'convert' | 'clipboard';
       document
         .querySelectorAll<HTMLButtonElement>('#tabs .tab')
         .forEach((t) => t.classList.toggle('active', t === tab));
       const editor = $('#view-editor');
       const convert = $('#view-convert');
+      const clipboard = $('#view-clipboard');
       if (editor) editor.hidden = which !== 'editor';
       if (convert) convert.hidden = which !== 'convert';
-      status(which === 'convert' ? 'Converter ready. Files never leave this tab.' : 'PDF editor.');
+      if (clipboard) clipboard.hidden = which !== 'clipboard';
+      status(
+        which === 'convert'
+          ? 'Converter ready. Files never leave this tab.'
+          : which === 'clipboard'
+            ? 'Ephemeral clipboard ready. Refreshing wipes everything.'
+            : 'PDF editor.',
+      );
     });
   });
 }
@@ -816,4 +858,180 @@ async function doConvert(): Promise<void> {
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
+}
+
+/* --------------------------- ephemeral clipboard ---------------------------- */
+
+type ClipItem =
+  | { id: string; kind: 'text'; text: string; createdAt: number }
+  | { id: string; kind: 'file'; name: string; mime: string; bytes: Uint8Array; createdAt: number };
+
+const clipItems: ClipItem[] = [];
+
+function wireClipboard(): void {
+  const main = $('#clipboard-main');
+  const fileInput = $('#clip-file') as HTMLInputElement | null;
+  const textInput = $('#clip-text-input') as HTMLTextAreaElement | null;
+  const addTextBtn = $('#clip-add-text');
+  const clearAllBtn = $('#clip-clear-all');
+  if (!main) return;
+
+  const addText = (raw: string) => {
+    const text = raw.trim();
+    if (!text) return;
+    clipItems.unshift({ id: newId(), kind: 'text', text, createdAt: Date.now() });
+    renderClipboard();
+    status('Text added to ephemeral clipboard.');
+  };
+
+  const addFile = async (file: File) => {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    clipItems.unshift({
+      id: newId(),
+      kind: 'file',
+      name: file.name || `pasted-${Date.now()}`,
+      mime: file.type || 'application/octet-stream',
+      bytes,
+      createdAt: Date.now(),
+    });
+    renderClipboard();
+    status(`Added ${file.name || 'file'} to ephemeral clipboard.`);
+  };
+
+  fileInput?.addEventListener('change', () => {
+    if (!fileInput.files) return;
+    Array.from(fileInput.files).forEach((f) => void addFile(f));
+    fileInput.value = '';
+  });
+
+  ['dragenter', 'dragover'].forEach((ev) => main.addEventListener(ev, (e) => e.preventDefault()));
+  main.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const files = (e as DragEvent).dataTransfer?.files;
+    if (files) Array.from(files).forEach((f) => void addFile(f));
+  });
+
+  addTextBtn?.addEventListener('click', () => {
+    if (!textInput) return;
+    addText(textInput.value);
+    textInput.value = '';
+  });
+
+  textInput?.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      addText(textInput.value);
+      textInput.value = '';
+    }
+  });
+
+  clearAllBtn?.addEventListener('click', () => {
+    clipItems.forEach((item) => {
+      if (item.kind === 'file') item.bytes.fill(0);
+    });
+    clipItems.length = 0;
+    renderClipboard();
+    status('Clipboard memory wiped.');
+  });
+
+  window.addEventListener('paste', (e) => {
+    const view = $('#view-clipboard');
+    if (!view || view.hidden) return;
+    const active = document.activeElement;
+    if (active === textInput) return; // let normal textarea paste work
+
+    const cd = e.clipboardData;
+    if (!cd) return;
+
+    if (cd.files && cd.files.length > 0) {
+      e.preventDefault();
+      Array.from(cd.files).forEach((f) => void addFile(f));
+      return;
+    }
+
+    const txt = cd.getData('text/plain');
+    if (txt) {
+      e.preventDefault();
+      addText(txt);
+    }
+  });
+
+  renderClipboard();
+}
+
+function renderClipboard(): void {
+  const list = $('#clip-list');
+  const summary = $('#clip-summary');
+  if (summary) {
+    const totalBytes = clipItems.reduce((acc, it) => acc + (it.kind === 'file' ? it.bytes.byteLength : it.text.length), 0);
+    summary.innerHTML = `<p class="muted">${clipItems.length} item(s) in RAM (${(totalBytes / 1024).toFixed(1)} KB).</p>`;
+  }
+  if (!list) return;
+  if (clipItems.length === 0) {
+    list.innerHTML = '';
+    return;
+  }
+
+  list.innerHTML = clipItems
+    .map((item) => {
+      const time = new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      if (item.kind === 'text') {
+        return `
+          <div class="panel" data-clip-id="${item.id}" style="display:flex; flex-direction:column; gap:8px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px;" class="muted">
+              <span>Text · ${time}</span>
+              <div style="display:flex; gap:6px;">
+                <button class="clip-copy" data-id="${item.id}" type="button">Copy</button>
+                <button class="clip-del" data-id="${item.id}" type="button">Remove</button>
+              </div>
+            </div>
+            <pre style="margin:0; white-space:pre-wrap; word-break:break-word; font-family:inherit; font-size:13px;">${escapeHtml(item.text)}</pre>
+          </div>
+        `;
+      }
+      const kb = (item.bytes.byteLength / 1024).toFixed(1);
+      return `
+        <div class="panel" data-clip-id="${item.id}" style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
+          <div>
+            <strong>${escapeHtml(item.name)}</strong>
+            <div class="muted small">${escapeHtml(item.mime)} · ${kb} KB · ${time}</div>
+          </div>
+          <div style="display:flex; gap:6px;">
+            <button class="clip-dl" data-id="${item.id}" type="button">Download</button>
+            <button class="clip-del" data-id="${item.id}" type="button">Remove</button>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  list.querySelectorAll<HTMLButtonElement>('.clip-copy').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const it = clipItems.find((x) => x.id === btn.dataset.id);
+      if (it && it.kind === 'text') {
+        void navigator.clipboard.writeText(it.text);
+        status('Copied text to system clipboard.');
+      }
+    });
+  });
+
+  list.querySelectorAll<HTMLButtonElement>('.clip-dl').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const it = clipItems.find((x) => x.id === btn.dataset.id);
+      if (it && it.kind === 'file') {
+        download(it.bytes, it.name, it.mime);
+      }
+    });
+  });
+
+  list.querySelectorAll<HTMLButtonElement>('.clip-del').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = clipItems.findIndex((x) => x.id === btn.dataset.id);
+      if (idx !== -1) {
+        const [removed] = clipItems.splice(idx, 1);
+        if (removed.kind === 'file') removed.bytes.fill(0);
+        renderClipboard();
+      }
+    });
+  });
 }
