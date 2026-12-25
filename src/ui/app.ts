@@ -1019,7 +1019,7 @@ function renderClipboard(): void {
     btn.addEventListener('click', () => {
       const it = clipItems.find((x) => x.id === btn.dataset.id);
       if (it && it.kind === 'file') {
-        download(it.bytes, it.name, it.mime);
+        download(new Blob([it.bytes as BlobPart], { type: it.mime }), it.name);
       }
     });
   });
