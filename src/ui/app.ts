@@ -203,16 +203,14 @@ function layout(): string {
       </section>
       <section class="panel">
         <h3>Sync Across Devices (Same Wi-Fi)</h3>
-        <p class="muted small">Direct peer-to-peer (WebRTC). Files &amp; text travel directly between devices on your Wi-Fi — nothing touches a server.</p>
+        <p class="muted small">Direct peer-to-peer (WebRTC). Files &amp; text travel directly between devices on your Wi-Fi — nothing is stored on any server.</p>
         <div id="p2p-status" class="small" style="margin: 8px 0; font-weight: 600;">Not connected</div>
         <div style="display:flex; flex-direction:column; gap:8px;">
-          <button id="p2p-host" class="primary" type="button">1. Create Room Code (Host)</button>
-          <textarea id="p2p-code" rows="3" placeholder="Paste room / reply code here..." style="width:100%; padding:8px; border-radius:6px; border:1px solid rgba(255,255,255,0.15); background:rgba(0,0,0,0.25); color:inherit; font-family:monospace; font-size:11px;"></textarea>
+          <button id="p2p-host" class="primary" type="button">Create 6-Digit Code</button>
           <div style="display:flex; gap:6px;">
-            <button id="p2p-join" type="button" style="flex:1;">2. Join &amp; Get Reply</button>
-            <button id="p2p-accept" type="button" style="flex:1;">3. Connect</button>
+            <input id="p2p-code" type="text" maxlength="6" inputmode="numeric" placeholder="6-digit code" style="flex:1; padding:8px; border-radius:6px; border:1px solid rgba(255,255,255,0.15); background:rgba(0,0,0,0.25); color:inherit; font-family:monospace; font-size:15px; text-align:center; letter-spacing:3px;" />
+            <button id="p2p-join" type="button">Join</button>
           </div>
-          <button id="p2p-copy-code" type="button" style="display:none;">Copy Code</button>
         </div>
       </section>
     </aside>
@@ -1016,10 +1014,9 @@ function wireP2P(
 ): void {
   const hostBtn = $('#p2p-host');
   const joinBtn = $('#p2p-join');
-  const acceptBtn = $('#p2p-accept');
-  const copyBtn = $('#p2p-copy-code');
-  const codeBox = $('#p2p-code') as HTMLTextAreaElement | null;
+  const codeBox = $('#p2p-code') as HTMLInputElement | null;
   const statusEl = $('#p2p-status');
+  let signalEs: EventSource | null = null;
 
   const setP2PStatus = (msg: string) => {
     if (statusEl) statusEl.textContent = msg;
@@ -1029,7 +1026,10 @@ function wireP2P(
 
   const setupChannel = (dc: RTCDataChannel) => {
     dataChannel = dc;
-    dc.onopen = () => setP2PStatus('Connected (Same Wi-Fi P2P)');
+    dc.onopen = () => {
+      signalEs?.close();
+      setP2PStatus('Connected (Same Wi-Fi P2P)');
+    };
     dc.onclose = () => setP2PStatus('Disconnected');
     dc.onmessage = (ev) => {
       try {
@@ -1079,50 +1079,76 @@ function wireP2P(
       setTimeout(resolve, 2500);
     });
 
-  hostBtn?.addEventListener('click', async () => {
+  const sendSignal = (room: string, payload: unknown) =>
+    fetch(`https://ntfy.sh/docshift-p2p-${room}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+
+  hostBtn?.addEventListener('click', () => {
+    const room = String(Math.floor(100000 + Math.random() * 900000));
+    if (codeBox) codeBox.value = room;
+    signalEs?.close();
     peerConn?.close();
     peerConn = new RTCPeerConnection({ iceServers: [] });
     setupChannel(peerConn.createDataChannel('docshift-clip'));
-    setP2PStatus('Generating room code...');
-    const offer = await peerConn.createOffer();
-    await peerConn.setLocalDescription(offer);
-    await waitIce(peerConn);
-    if (codeBox && peerConn.localDescription) {
-      codeBox.value = btoa(JSON.stringify(peerConn.localDescription));
-      if (copyBtn) copyBtn.style.display = 'block';
-      setP2PStatus('Share code with other device, then paste its reply');
-    }
+    setP2PStatus(`Waiting for device to join ${room}...`);
+
+    signalEs = new EventSource(`https://ntfy.sh/docshift-p2p-${room}/sse`);
+    signalEs.onmessage = async (ev) => {
+      try {
+        const envelope = JSON.parse(ev.data);
+        if (!envelope.message) return;
+        const msg = JSON.parse(envelope.message);
+        if (msg.type === 'hello' && peerConn) {
+          const offer = await peerConn.createOffer();
+          await peerConn.setLocalDescription(offer);
+          await waitIce(peerConn);
+          await sendSignal(room, { type: 'offer', sdp: peerConn.localDescription });
+        } else if (msg.type === 'answer' && peerConn) {
+          await peerConn.setRemoteDescription(msg.sdp);
+          setP2PStatus('Connecting...');
+        }
+      } catch {
+        // ignore
+      }
+    };
   });
 
   joinBtn?.addEventListener('click', async () => {
-    if (!codeBox?.value.trim()) return;
+    const room = codeBox?.value.trim() || '';
+    if (!/^\d{6}$/.test(room)) {
+      setP2PStatus('Enter a valid 6-digit code');
+      return;
+    }
+    signalEs?.close();
     peerConn?.close();
     peerConn = new RTCPeerConnection({ iceServers: [] });
     peerConn.ondatachannel = (e) => setupChannel(e.channel);
-    const offer = JSON.parse(atob(codeBox.value.trim()));
-    await peerConn.setRemoteDescription(offer);
-    const answer = await peerConn.createAnswer();
-    await peerConn.setLocalDescription(answer);
-    await waitIce(peerConn);
-    if (peerConn.localDescription) {
-      codeBox.value = btoa(JSON.stringify(peerConn.localDescription));
-      if (copyBtn) copyBtn.style.display = 'block';
-      setP2PStatus('Send this reply code back to Host');
-    }
-  });
+    setP2PStatus(`Joining ${room}...`);
 
-  acceptBtn?.addEventListener('click', async () => {
-    if (!peerConn || !codeBox?.value.trim()) return;
-    const answer = JSON.parse(atob(codeBox.value.trim()));
-    await peerConn.setRemoteDescription(answer);
-    setP2PStatus('Connecting...');
-  });
+    signalEs = new EventSource(`https://ntfy.sh/docshift-p2p-${room}/sse`);
+    signalEs.onmessage = async (ev) => {
+      try {
+        const envelope = JSON.parse(ev.data);
+        if (!envelope.message) return;
+        const msg = JSON.parse(envelope.message);
+        if (msg.type === 'offer' && peerConn) {
+          await peerConn.setRemoteDescription(msg.sdp);
+          const answer = await peerConn.createAnswer();
+          await peerConn.setLocalDescription(answer);
+          await waitIce(peerConn);
+          await sendSignal(room, { type: 'answer', sdp: peerConn.localDescription });
+          setP2PStatus('Connecting...');
+        }
+      } catch {
+        // ignore
+      }
+    };
 
-  copyBtn?.addEventListener('click', () => {
-    if (codeBox?.value) {
-      void navigator.clipboard.writeText(codeBox.value);
-      status('Room code copied.');
-    }
+    signalEs.onopen = () => {
+      void sendSignal(room, { type: 'hello' });
+    };
   });
 }
 
