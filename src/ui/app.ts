@@ -201,18 +201,6 @@ function layout(): string {
         <h3>Clipboard Status</h3>
         <div id="clip-summary"><p class="muted">0 items in memory.</p></div>
       </section>
-      <section class="panel">
-        <h3>Sync Across Devices (Same Wi-Fi)</h3>
-        <p class="muted small">Direct peer-to-peer (WebRTC). Files &amp; text travel directly between devices on your Wi-Fi — nothing is stored on any server.</p>
-        <div id="p2p-status" class="small" style="margin: 8px 0; font-weight: 600;">Not connected</div>
-        <div style="display:flex; flex-direction:column; gap:8px;">
-          <button id="p2p-host" class="primary" type="button">Create 6-Digit Code</button>
-          <div style="display:flex; gap:6px;">
-            <input id="p2p-code" type="text" maxlength="6" inputmode="numeric" placeholder="6-digit code" style="flex:1; padding:8px; border-radius:6px; border:1px solid rgba(255,255,255,0.15); background:rgba(0,0,0,0.25); color:inherit; font-family:monospace; font-size:15px; text-align:center; letter-spacing:3px;" />
-            <button id="p2p-join" type="button">Join</button>
-          </div>
-        </div>
-      </section>
     </aside>
   </main>
 
@@ -888,16 +876,15 @@ function wireClipboard(): void {
   const clearAllBtn = $('#clip-clear-all');
   if (!main) return;
 
-  const addText = (raw: string, fromPeer = false) => {
+  const addText = (raw: string) => {
     const text = raw.trim();
     if (!text) return;
     clipItems.unshift({ id: newId(), kind: 'text', text, createdAt: Date.now() });
     renderClipboard();
-    if (!fromPeer) sendToPeer({ kind: 'text', text });
-    status(fromPeer ? 'Received text from peer device.' : 'Text added to ephemeral clipboard.');
+    status('Text added to ephemeral clipboard.');
   };
 
-  const addFile = async (file: File, fromPeer = false) => {
+  const addFile = async (file: File) => {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const name = file.name || `pasted-${Date.now()}`;
     const mime = file.type || 'application/octet-stream';
@@ -910,8 +897,7 @@ function wireClipboard(): void {
       createdAt: Date.now(),
     });
     renderClipboard();
-    if (!fromPeer) sendFileToPeer(name, mime, bytes);
-    status(fromPeer ? `Received ${name} from peer device.` : `Added ${name} to ephemeral clipboard.`);
+    status(`Added ${name} to ephemeral clipboard.`);
   };
 
   fileInput?.addEventListener('change', () => {
@@ -972,184 +958,33 @@ function wireClipboard(): void {
     }
   });
 
-  renderClipboard();
-  wireP2P(
-    (text) => addText(text, true),
-    (name, mime, bytes) => {
-      clipItems.unshift({ id: newId(), kind: 'file', name, mime, bytes, createdAt: Date.now() });
-      renderClipboard();
-      status(`Received ${name} from peer device.`);
-    },
-  );
-}
-
-/* --------------------------- WebRTC P2P Same-WiFi Sync ---------------------------- */
-
-let peerConn: RTCPeerConnection | null = null;
-let dataChannel: RTCDataChannel | null = null;
-
-function sendToPeer(payload: { kind: 'text'; text: string }): void {
-  if (dataChannel && dataChannel.readyState === 'open') {
-    dataChannel.send(JSON.stringify(payload));
-  }
-}
-
-function sendFileToPeer(name: string, mime: string, bytes: Uint8Array): void {
-  if (!dataChannel || dataChannel.readyState !== 'open') return;
-  const CHUNK = 16384;
-  const id = newId();
-  dataChannel.send(JSON.stringify({ kind: 'file-start', id, name, mime, size: bytes.byteLength }));
-  for (let i = 0; i < bytes.byteLength; i += CHUNK) {
-    const slice = bytes.slice(i, i + CHUNK);
-    let bin = '';
-    for (let j = 0; j < slice.length; j++) bin += String.fromCharCode(slice[j]);
-    dataChannel.send(JSON.stringify({ kind: 'file-chunk', id, b64: btoa(bin) }));
-  }
-  dataChannel.send(JSON.stringify({ kind: 'file-end', id }));
-}
-
-function wireP2P(
-  onText: (text: string) => void,
-  onFile: (name: string, mime: string, bytes: Uint8Array) => void,
-): void {
-  const hostBtn = $('#p2p-host');
-  const joinBtn = $('#p2p-join');
-  const codeBox = $('#p2p-code') as HTMLInputElement | null;
-  const statusEl = $('#p2p-status');
-  let signalEs: EventSource | null = null;
-
-  const setP2PStatus = (msg: string) => {
-    if (statusEl) statusEl.textContent = msg;
-  };
-
-  const incomingFiles = new Map<string, { name: string; mime: string; chunks: Uint8Array[] }>();
-
-  const setupChannel = (dc: RTCDataChannel) => {
-    dataChannel = dc;
-    dc.onopen = () => {
-      signalEs?.close();
-      setP2PStatus('Connected (Same Wi-Fi P2P)');
-    };
-    dc.onclose = () => setP2PStatus('Disconnected');
-    dc.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data as string);
-        if (msg.kind === 'text') {
-          onText(msg.text);
-        } else if (msg.kind === 'file-start') {
-          incomingFiles.set(msg.id, { name: msg.name, mime: msg.mime, chunks: [] });
-        } else if (msg.kind === 'file-chunk') {
-          const entry = incomingFiles.get(msg.id);
-          if (entry) {
-            const bin = atob(msg.b64);
-            const arr = new Uint8Array(bin.length);
-            for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-            entry.chunks.push(arr);
-          }
-        } else if (msg.kind === 'file-end') {
-          const entry = incomingFiles.get(msg.id);
-          if (entry) {
-            const total = entry.chunks.reduce((s, c) => s + c.length, 0);
-            const merged = new Uint8Array(total);
-            let offset = 0;
-            for (const c of entry.chunks) {
-              merged.set(c, offset);
-              offset += c.length;
-            }
-            incomingFiles.delete(msg.id);
-            onFile(entry.name, entry.mime, merged);
-          }
-        }
-      } catch {
-        // ignore malformed
+  // Import from URL hash (#clip=...) if opened from a share link (never touches any server)
+  if (location.hash.startsWith('#clip=')) {
+    try {
+      const payload = JSON.parse(decodeURIComponent(escape(atob(location.hash.slice(6)))));
+      if (payload.kind === 'text' && typeof payload.text === 'string') {
+        clipItems.unshift({ id: newId(), kind: 'text', text: payload.text, createdAt: Date.now() });
+      } else if (payload.kind === 'file' && typeof payload.b64 === 'string') {
+        const bin = atob(payload.b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        clipItems.unshift({
+          id: newId(),
+          kind: 'file',
+          name: payload.name || 'shared-file',
+          mime: payload.mime || 'application/octet-stream',
+          bytes,
+          createdAt: Date.now(),
+        });
       }
-    };
-  };
-
-  const waitIce = (pc: RTCPeerConnection) =>
-    new Promise<void>((resolve) => {
-      if (pc.iceGatheringState === 'complete') return resolve();
-      const check = () => {
-        if (pc.iceGatheringState === 'complete') {
-          pc.removeEventListener('icegatheringstatechange', check);
-          resolve();
-        }
-      };
-      pc.addEventListener('icegatheringstatechange', check);
-      setTimeout(resolve, 2500);
-    });
-
-  const sendSignal = (room: string, payload: unknown) =>
-    fetch(`https://ntfy.sh/docshift-p2p-${room}`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-
-  hostBtn?.addEventListener('click', () => {
-    const room = String(Math.floor(100000 + Math.random() * 900000));
-    if (codeBox) codeBox.value = room;
-    signalEs?.close();
-    peerConn?.close();
-    peerConn = new RTCPeerConnection({ iceServers: [] });
-    setupChannel(peerConn.createDataChannel('docshift-clip'));
-    setP2PStatus(`Waiting for device to join ${room}...`);
-
-    signalEs = new EventSource(`https://ntfy.sh/docshift-p2p-${room}/sse`);
-    signalEs.onmessage = async (ev) => {
-      try {
-        const envelope = JSON.parse(ev.data);
-        if (!envelope.message) return;
-        const msg = JSON.parse(envelope.message);
-        if (msg.type === 'hello' && peerConn) {
-          const offer = await peerConn.createOffer();
-          await peerConn.setLocalDescription(offer);
-          await waitIce(peerConn);
-          await sendSignal(room, { type: 'offer', sdp: peerConn.localDescription });
-        } else if (msg.type === 'answer' && peerConn) {
-          await peerConn.setRemoteDescription(msg.sdp);
-          setP2PStatus('Connecting...');
-        }
-      } catch {
-        // ignore
-      }
-    };
-  });
-
-  joinBtn?.addEventListener('click', async () => {
-    const room = codeBox?.value.trim() || '';
-    if (!/^\d{6}$/.test(room)) {
-      setP2PStatus('Enter a valid 6-digit code');
-      return;
+      history.replaceState(null, '', location.pathname + location.search);
+      document.querySelector<HTMLButtonElement>('#tabs .tab[data-tab="clipboard"]')?.click();
+    } catch {
+      // ignore invalid hash
     }
-    signalEs?.close();
-    peerConn?.close();
-    peerConn = new RTCPeerConnection({ iceServers: [] });
-    peerConn.ondatachannel = (e) => setupChannel(e.channel);
-    setP2PStatus(`Joining ${room}...`);
+  }
 
-    signalEs = new EventSource(`https://ntfy.sh/docshift-p2p-${room}/sse`);
-    signalEs.onmessage = async (ev) => {
-      try {
-        const envelope = JSON.parse(ev.data);
-        if (!envelope.message) return;
-        const msg = JSON.parse(envelope.message);
-        if (msg.type === 'offer' && peerConn) {
-          await peerConn.setRemoteDescription(msg.sdp);
-          const answer = await peerConn.createAnswer();
-          await peerConn.setLocalDescription(answer);
-          await waitIce(peerConn);
-          await sendSignal(room, { type: 'answer', sdp: peerConn.localDescription });
-          setP2PStatus('Connecting...');
-        }
-      } catch {
-        // ignore
-      }
-    };
-
-    signalEs.onopen = () => {
-      void sendSignal(room, { type: 'hello' });
-    };
-  });
+  renderClipboard();
 }
 
 function renderClipboard(): void {
@@ -1174,6 +1009,7 @@ function renderClipboard(): void {
             <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px;" class="muted">
               <span>Text · ${time}</span>
               <div style="display:flex; gap:6px;">
+                <button class="clip-share" data-id="${item.id}" type="button">Share Link</button>
                 <button class="clip-copy" data-id="${item.id}" type="button">Copy</button>
                 <button class="clip-del" data-id="${item.id}" type="button">Remove</button>
               </div>
@@ -1190,6 +1026,7 @@ function renderClipboard(): void {
             <div class="muted small">${escapeHtml(item.mime)} · ${kb} KB · ${time}</div>
           </div>
           <div style="display:flex; gap:6px;">
+            <button class="clip-share" data-id="${item.id}" type="button">Share Link</button>
             <button class="clip-dl" data-id="${item.id}" type="button">Download</button>
             <button class="clip-del" data-id="${item.id}" type="button">Remove</button>
           </div>
@@ -1197,6 +1034,29 @@ function renderClipboard(): void {
       `;
     })
     .join('');
+
+  list.querySelectorAll<HTMLButtonElement>('.clip-share').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const it = clipItems.find((x) => x.id === btn.dataset.id);
+      if (!it) return;
+      let payload: unknown;
+      if (it.kind === 'text') {
+        payload = { kind: 'text', text: it.text };
+      } else {
+        if (it.bytes.byteLength > 256 * 1024) {
+          status('File is too large for a URL link (max 256 KB).');
+          return;
+        }
+        let bin = '';
+        for (let i = 0; i < it.bytes.length; i++) bin += String.fromCharCode(it.bytes[i]);
+        payload = { kind: 'file', name: it.name, mime: it.mime, b64: btoa(bin) };
+      }
+      const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+      const url = `${location.origin}${location.pathname}#clip=${encoded}`;
+      void navigator.clipboard.writeText(url);
+      status('Share link copied! Data lives in the URL only — nothing is on any server.');
+    });
+  });
 
   list.querySelectorAll<HTMLButtonElement>('.clip-copy').forEach((btn) => {
     btn.addEventListener('click', () => {
