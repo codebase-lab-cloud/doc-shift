@@ -1,5 +1,5 @@
-/**
- * app.ts — the whole UI. Plain DOM, no framework: fewer dependencies, a smaller
+﻿/**
+ * app.ts â€” the whole UI. Plain DOM, no framework: fewer dependencies, a smaller
  * bundle, and less to audit, which is the point of this project.
  */
 import * as pdf from '../core/pdf';
@@ -58,7 +58,6 @@ export function mount(): void {
   wireToolbar();
   wireTabs();
   wireConvert();
-  wireClipboard();
   subscribeEgress(renderPrivacyChips);
   state.subscribe(onStateChange);
   renderPrivacyChips();
@@ -80,7 +79,6 @@ function layout(): string {
     <nav class="tabs" id="tabs" aria-label="Mode">
       <button class="tab active" data-tab="editor">Edit PDF</button>
       <button class="tab" data-tab="convert">Convert</button>
-      <button class="tab" data-tab="clipboard">Clipboard</button>
     </nav>
     <div class="chips" id="chips"></div>
   </header>
@@ -97,7 +95,7 @@ function layout(): string {
       <hr />
       <button id="page-del" title="Delete this page">${ICONS.trash}<span>Page</span></button>
       <div class="zoomer">
-        <button id="zoom-out" aria-label="Zoom out">−</button>
+        <button id="zoom-out" aria-label="Zoom out">âˆ’</button>
         <span id="zoom-label">130%</span>
         <button id="zoom-in" aria-label="Zoom in">+</button>
       </div>
@@ -109,7 +107,7 @@ function layout(): string {
         <p>or</p>
         <label class="file-label"><input type="file" id="file" accept="application/pdf,.pdf" hidden />Choose a file</label>
         <p class="muted small">
-          The file is read into this tab's memory by your browser. It is never sent anywhere —
+          The file is read into this tab's memory by your browser. It is never sent anywhere â€”
           there is no server. Close the tab and it is gone.
         </p>
       </div>
@@ -127,7 +125,7 @@ function layout(): string {
       </section>
       <section class="panel">
         <h3>Metadata</h3>
-        <div id="metadata"><p class="muted">—</p></div>
+        <div id="metadata"><p class="muted">â€”</p></div>
       </section>
       <section class="panel">
         <h3>In memory right now</h3>
@@ -141,7 +139,7 @@ function layout(): string {
     <section class="convert-main" id="convert-main">
       <div class="dropzone" id="cdrop">
         <h2>Convert a document</h2>
-        <p class="muted">PDF · Word (DOCX) · Excel (XLSX) · Markdown · plain text — to any of PDF, DOCX, XLSX, Markdown.</p>
+        <p class="muted">PDF Â· Word (DOCX) Â· Excel (XLSX) Â· Markdown Â· plain text â€” to any of PDF, DOCX, XLSX, Markdown.</p>
         <label class="file-label">
           <input type="file" id="cfile" accept=".pdf,.docx,.xlsx,.md,.markdown,.txt,application/pdf" hidden />
           Choose a file
@@ -161,45 +159,13 @@ function layout(): string {
       <section class="panel">
         <h3>What carries over</h3>
         <p class="muted small">Text, reading order, headings, lists and tables. Exact layout, fonts and
-        images do not — that would need a server-side office suite, which this app refuses to be.</p>
-        <p class="warn small">PDF output uses built-in Latin fonts, so non-Latin scripts become “?” in PDF
+        images do not â€” that would need a server-side office suite, which this app refuses to be.</p>
+        <p class="warn small">PDF output uses built-in Latin fonts, so non-Latin scripts become â€œ?â€ in PDF
         targets. DOCX, XLSX and Markdown keep full Unicode.</p>
       </section>
       <section class="panel">
         <h3>Loaded for conversion</h3>
         <div id="csession"><p class="muted">Nothing loaded. Memory is empty.</p></div>
-      </section>
-    </aside>
-  </main>
-
-  <main class="shell" id="view-clipboard" hidden>
-    <section class="viewer" id="clipboard-main">
-      <div class="dropzone" id="clip-dropzone">
-        <h2>Ephemeral Clipboard</h2>
-        <p>Press <strong>Ctrl+V</strong> anywhere here to paste text, screenshots, or files — or drop files below.</p>
-        <label class="file-label"><input type="file" id="clip-file" multiple hidden />Choose files</label>
-        <div class="clip-text-entry" style="margin-top: 14px; display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 520px;">
-          <textarea id="clip-text-input" rows="3" placeholder="Or type / paste text here..." style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.15); background: rgba(0,0,0,0.25); color: inherit; font-family: inherit; resize: vertical;"></textarea>
-          <div style="display: flex; gap: 8px; justify-content: flex-end;">
-            <button id="clip-add-text" class="primary" type="button">Add Text</button>
-          </div>
-        </div>
-        <p class="muted small" style="margin-top: 10px;">
-          Stored in this tab's RAM only. Nothing is saved to cloud or disk. Refresh or close the tab and everything is wiped.
-        </p>
-      </div>
-      <div id="clip-list" style="display: flex; flex-direction: column; gap: 12px; margin-top: 16px;"></div>
-    </section>
-
-    <aside class="side">
-      <section class="panel">
-        <h3>Memory-Only Guarantee</h3>
-        <p class="muted small">Items live strictly in JavaScript memory (<code>Uint8Array</code> &amp; strings). No <code>localStorage</code>, no <code>IndexedDB</code>, no server.</p>
-        <button id="clip-clear-all" class="danger" type="button" style="margin-top: 10px; width: 100%;">Wipe Clipboard Memory</button>
-      </section>
-      <section class="panel">
-        <h3>Clipboard Status</h3>
-        <div id="clip-summary"><p class="muted">0 items in memory.</p></div>
       </section>
     </aside>
   </main>
@@ -294,7 +260,7 @@ function wireDropzone(): void {
 }
 
 async function readFile(file: File): Promise<void> {
-  status('Reading…');
+  status('Readingâ€¦');
   const bytes = new Uint8Array(await file.arrayBuffer());
   // Validate by magic bytes, not by the extension the OS handed us.
   const head = String.fromCharCode(...bytes.subarray(0, 5));
@@ -307,7 +273,7 @@ async function readFile(file: File): Promise<void> {
 }
 
 async function loadBytes(bytes: Uint8Array, name: string, fresh: boolean): Promise<void> {
-  status('Opening…');
+  status('Openingâ€¦');
   try {
     pdf.open(bytes);
     pdf.clearRenderCache();
@@ -337,7 +303,7 @@ async function loadBytes(bytes: Uint8Array, name: string, fresh: boolean): Promi
       const fit = Math.round(Math.max(0.4, Math.min(1.6, avail / pageSizes[0].width)) * 100) / 100;
       if (fit !== zoom) setZoom(fit);
     }
-    status(`Opened ${name} — ${pageCount} page(s).`);
+    status(`Opened ${name} â€” ${pageCount} page(s).`);
   } catch (err) {
     status(`Could not open that file: ${(err as Error).message}`);
   }
@@ -367,7 +333,7 @@ function renderPages(): void {
     .map(
       (size, i) => `
     <div class="page" data-page="${i}" style="width:${size.width * zoom}px;height:${size.height * zoom}px">
-      <div class="page-label">Page ${i + 1} of ${s.pageCount} · ${Math.round(size.width)}×${Math.round(size.height)} pt</div>
+      <div class="page-label">Page ${i + 1} of ${s.pageCount} Â· ${Math.round(size.width)}Ã—${Math.round(size.height)} pt</div>
       <img class="page-img" alt="Page ${i + 1}" src="${pdf.renderPage(i, zoom)}" />
       <div class="overlay" data-page="${i}"></div>
     </div>`,
@@ -465,7 +431,7 @@ function commitBox(
       return;
     }
     state.addAnnotation({ id, kind: 'redact', page, ...box, coveredText: covered });
-    message = `Marked for permanent deletion: "${covered.slice(0, 60)}" — applied when you export.`;
+    message = `Marked for permanent deletion: "${covered.slice(0, 60)}" â€” applied when you export.`;
   } else if (tool === 'text') {
     state.addAnnotation({
       id,
@@ -577,7 +543,7 @@ function setTool(t: Tool): void {
     text: 'Drag a box where the text should go.',
     image: 'Click where the image should go.',
     signature: 'Click where the signature should go.',
-    whiteout: 'Drag a box to cover content with white. Visual only — use Redact to truly remove.',
+    whiteout: 'Drag a box to cover content with white. Visual only â€” use Redact to truly remove.',
     redact: 'Drag a box. The content under it is PERMANENTLY DELETED on export.',
     field: 'Drag a box to add a fillable form field.',
   };
@@ -598,7 +564,7 @@ function renderMetadata(): void {
   if (!host) return;
   const s = state.getSession();
   if (!s) {
-    host.innerHTML = '<p class="muted">—</p>';
+    host.innerHTML = '<p class="muted">â€”</p>';
     return;
   }
   const md = pdf.getMetadata();
@@ -628,7 +594,7 @@ function renderExportArea(): void {
   const redactions = s.annotations.filter((a) => a.kind === 'redact');
   host.innerHTML = `
     <div class="row"><label>Edits</label><span>${s.annotations.length}</span></div>
-    ${redactions.length ? `<p class="warn">${redactions.length} redaction(s) pending — these permanently delete content.</p>` : ''}
+    ${redactions.length ? `<p class="warn">${redactions.length} redaction(s) pending â€” these permanently delete content.</p>` : ''}
     <button id="do-export" class="primary wide">Download PDF</button>
     <div id="export-report"></div>`;
   host.querySelector('#do-export')?.addEventListener('click', () => void doExport());
@@ -641,14 +607,14 @@ async function doExport(): Promise<void> {
   const btn = $('#do-export') as HTMLButtonElement | null;
   if (btn) {
     btn.disabled = true;
-    btn.textContent = 'Working…';
+    btn.textContent = 'Workingâ€¦';
   }
   try {
     // Apply pending redactions destructively before saving.
     for (const a of s.annotations) {
       if (a.kind !== 'redact') continue;
       // mupdf's annotation rects use the SAME top-left-origin coordinate space as
-      // the bboxes from toStructuredText — NOT PDF's bottom-left origin. Flipping
+      // the bboxes from toStructuredText â€” NOT PDF's bottom-left origin. Flipping
       // them puts the redaction hundreds of points off the page, where it silently
       // does nothing. Verified in dbg runs: [40,89,252,105] removes the line,
       // [40,708,340,720] does not.
@@ -665,7 +631,7 @@ async function doExport(): Promise<void> {
     paintReport($('#export-report'), report);
     status(
       report.fingerprints.length
-        ? 'Downloaded — but a tool fingerprint survived the scrub. Tell me which.'
+        ? 'Downloaded â€” but a tool fingerprint survived the scrub. Tell me which.'
         : `Downloaded. ${(report.bytes / 1024).toFixed(0)} KB. Verification passed.`,
     );
     renderPages();
@@ -722,23 +688,15 @@ function onStateChange(): void {
 function wireTabs(): void {
   document.querySelectorAll<HTMLButtonElement>('#tabs .tab').forEach((tab) => {
     tab.addEventListener('click', () => {
-      const which = tab.dataset.tab as 'editor' | 'convert' | 'clipboard';
+      const which = tab.dataset.tab as 'editor' | 'convert';
       document
         .querySelectorAll<HTMLButtonElement>('#tabs .tab')
         .forEach((t) => t.classList.toggle('active', t === tab));
       const editor = $('#view-editor');
       const convert = $('#view-convert');
-      const clipboard = $('#view-clipboard');
       if (editor) editor.hidden = which !== 'editor';
       if (convert) convert.hidden = which !== 'convert';
-      if (clipboard) clipboard.hidden = which !== 'clipboard';
-      status(
-        which === 'convert'
-          ? 'Converter ready. Files never leave this tab.'
-          : which === 'clipboard'
-            ? 'Ephemeral clipboard ready. Refreshing wipes everything.'
-            : 'PDF editor.',
-      );
+      status(which === 'convert' ? 'Converter ready. Files never leave this tab.' : 'PDF editor.');
     });
   });
 }
@@ -763,7 +721,7 @@ function wireConvert(): void {
 }
 
 async function readConvFile(file: File): Promise<void> {
-  status('Reading…');
+  status('Readingâ€¦');
   const bytes = new Uint8Array(await file.arrayBuffer());
   try {
     const kind = await detectKind(file.name, bytes);
@@ -797,7 +755,7 @@ function renderConvertState(): void {
     return;
   }
   const { name, kind, bytes } = convSrc;
-  if (det) det.textContent = `Loaded: ${name} — detected ${kind.toUpperCase()} · ${(bytes.length / 1024).toFixed(0)} KB`;
+  if (det) det.textContent = `Loaded: ${name} â€” detected ${kind.toUpperCase()} Â· ${(bytes.length / 1024).toFixed(0)} KB`;
   if (targets) targets.hidden = false;
   if (trow) {
     trow.innerHTML = (Object.keys(TARGET_META) as TargetKind[])
@@ -834,14 +792,14 @@ async function doConvert(): Promise<void> {
   const statusEl = $('#cstatus');
   if (btn) {
     btn.disabled = true;
-    btn.textContent = 'Working…';
+    btn.textContent = 'Workingâ€¦';
   }
-  if (statusEl) statusEl.textContent = 'Converting…';
+  if (statusEl) statusEl.textContent = 'Convertingâ€¦';
   try {
     const { output, report } = await convertBytes(convSrc.name, convSrc.bytes, convTarget);
     const stem = convSrc.name.replace(/\.[^.]+$/, '');
     download(output.blob, `${stem}-docshift.${output.ext}`);
-    const msg = `Converted ${report.blocks} block(s): ${report.source.toUpperCase()} → ${report.target.toUpperCase()} · ${(report.bytes / 1024).toFixed(0)} KB`;
+    const msg = `Converted ${report.blocks} block(s): ${report.source.toUpperCase()} â†’ ${report.target.toUpperCase()} Â· ${(report.bytes / 1024).toFixed(0)} KB`;
     if (statusEl) statusEl.textContent = `${msg}. Download started.`;
     status(`${msg}.`);
   } catch (err) {
@@ -858,233 +816,4 @@ async function doConvert(): Promise<void> {
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
-}
-
-/* --------------------------- ephemeral clipboard ---------------------------- */
-
-type ClipItem =
-  | { id: string; kind: 'text'; text: string; createdAt: number }
-  | { id: string; kind: 'file'; name: string; mime: string; bytes: Uint8Array; createdAt: number };
-
-const clipItems: ClipItem[] = [];
-
-function wireClipboard(): void {
-  const main = $('#clipboard-main');
-  const fileInput = $('#clip-file') as HTMLInputElement | null;
-  const textInput = $('#clip-text-input') as HTMLTextAreaElement | null;
-  const addTextBtn = $('#clip-add-text');
-  const clearAllBtn = $('#clip-clear-all');
-  if (!main) return;
-
-  const addText = (raw: string) => {
-    const text = raw.trim();
-    if (!text) return;
-    clipItems.unshift({ id: newId(), kind: 'text', text, createdAt: Date.now() });
-    renderClipboard();
-    status('Text added to ephemeral clipboard.');
-  };
-
-  const addFile = async (file: File) => {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const name = file.name || `pasted-${Date.now()}`;
-    const mime = file.type || 'application/octet-stream';
-    clipItems.unshift({
-      id: newId(),
-      kind: 'file',
-      name,
-      mime,
-      bytes,
-      createdAt: Date.now(),
-    });
-    renderClipboard();
-    status(`Added ${name} to ephemeral clipboard.`);
-  };
-
-  fileInput?.addEventListener('change', () => {
-    if (!fileInput.files) return;
-    Array.from(fileInput.files).forEach((f) => void addFile(f));
-    fileInput.value = '';
-  });
-
-  ['dragenter', 'dragover'].forEach((ev) => main.addEventListener(ev, (e) => e.preventDefault()));
-  main.addEventListener('drop', (e) => {
-    e.preventDefault();
-    const files = (e as DragEvent).dataTransfer?.files;
-    if (files) Array.from(files).forEach((f) => void addFile(f));
-  });
-
-  addTextBtn?.addEventListener('click', () => {
-    if (!textInput) return;
-    addText(textInput.value);
-    textInput.value = '';
-  });
-
-  textInput?.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-      e.preventDefault();
-      addText(textInput.value);
-      textInput.value = '';
-    }
-  });
-
-  clearAllBtn?.addEventListener('click', () => {
-    clipItems.forEach((item) => {
-      if (item.kind === 'file') item.bytes.fill(0);
-    });
-    clipItems.length = 0;
-    renderClipboard();
-    status('Clipboard memory wiped.');
-  });
-
-  window.addEventListener('paste', (e) => {
-    const view = $('#view-clipboard');
-    if (!view || view.hidden) return;
-    const active = document.activeElement;
-    if (active === textInput) return; // let normal textarea paste work
-
-    const cd = e.clipboardData;
-    if (!cd) return;
-
-    if (cd.files && cd.files.length > 0) {
-      e.preventDefault();
-      Array.from(cd.files).forEach((f) => void addFile(f));
-      return;
-    }
-
-    const txt = cd.getData('text/plain');
-    if (txt) {
-      e.preventDefault();
-      addText(txt);
-    }
-  });
-
-  // Import from URL hash (#clip=...) if opened from a share link (never touches any server)
-  if (location.hash.startsWith('#clip=')) {
-    try {
-      const payload = JSON.parse(decodeURIComponent(escape(atob(location.hash.slice(6)))));
-      if (payload.kind === 'text' && typeof payload.text === 'string') {
-        clipItems.unshift({ id: newId(), kind: 'text', text: payload.text, createdAt: Date.now() });
-      } else if (payload.kind === 'file' && typeof payload.b64 === 'string') {
-        const bin = atob(payload.b64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        clipItems.unshift({
-          id: newId(),
-          kind: 'file',
-          name: payload.name || 'shared-file',
-          mime: payload.mime || 'application/octet-stream',
-          bytes,
-          createdAt: Date.now(),
-        });
-      }
-      history.replaceState(null, '', location.pathname + location.search);
-      document.querySelector<HTMLButtonElement>('#tabs .tab[data-tab="clipboard"]')?.click();
-    } catch {
-      // ignore invalid hash
-    }
-  }
-
-  renderClipboard();
-}
-
-function renderClipboard(): void {
-  const list = $('#clip-list');
-  const summary = $('#clip-summary');
-  if (summary) {
-    const totalBytes = clipItems.reduce((acc, it) => acc + (it.kind === 'file' ? it.bytes.byteLength : it.text.length), 0);
-    summary.innerHTML = `<p class="muted">${clipItems.length} item(s) in RAM (${(totalBytes / 1024).toFixed(1)} KB).</p>`;
-  }
-  if (!list) return;
-  if (clipItems.length === 0) {
-    list.innerHTML = '';
-    return;
-  }
-
-  list.innerHTML = clipItems
-    .map((item) => {
-      const time = new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      if (item.kind === 'text') {
-        return `
-          <div class="panel" data-clip-id="${item.id}" style="display:flex; flex-direction:column; gap:8px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px;" class="muted">
-              <span>Text · ${time}</span>
-              <div style="display:flex; gap:6px;">
-                <button class="clip-share" data-id="${item.id}" type="button">Share Link</button>
-                <button class="clip-copy" data-id="${item.id}" type="button">Copy</button>
-                <button class="clip-del" data-id="${item.id}" type="button">Remove</button>
-              </div>
-            </div>
-            <pre style="margin:0; white-space:pre-wrap; word-break:break-word; font-family:inherit; font-size:13px;">${escapeHtml(item.text)}</pre>
-          </div>
-        `;
-      }
-      const kb = (item.bytes.byteLength / 1024).toFixed(1);
-      return `
-        <div class="panel" data-clip-id="${item.id}" style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
-          <div>
-            <strong>${escapeHtml(item.name)}</strong>
-            <div class="muted small">${escapeHtml(item.mime)} · ${kb} KB · ${time}</div>
-          </div>
-          <div style="display:flex; gap:6px;">
-            <button class="clip-share" data-id="${item.id}" type="button">Share Link</button>
-            <button class="clip-dl" data-id="${item.id}" type="button">Download</button>
-            <button class="clip-del" data-id="${item.id}" type="button">Remove</button>
-          </div>
-        </div>
-      `;
-    })
-    .join('');
-
-  list.querySelectorAll<HTMLButtonElement>('.clip-share').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const it = clipItems.find((x) => x.id === btn.dataset.id);
-      if (!it) return;
-      let payload: unknown;
-      if (it.kind === 'text') {
-        payload = { kind: 'text', text: it.text };
-      } else {
-        if (it.bytes.byteLength > 256 * 1024) {
-          status('File is too large for a URL link (max 256 KB).');
-          return;
-        }
-        let bin = '';
-        for (let i = 0; i < it.bytes.length; i++) bin += String.fromCharCode(it.bytes[i]);
-        payload = { kind: 'file', name: it.name, mime: it.mime, b64: btoa(bin) };
-      }
-      const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
-      const url = `${location.origin}${location.pathname}#clip=${encoded}`;
-      void navigator.clipboard.writeText(url);
-      status('Share link copied! Data lives in the URL only — nothing is on any server.');
-    });
-  });
-
-  list.querySelectorAll<HTMLButtonElement>('.clip-copy').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const it = clipItems.find((x) => x.id === btn.dataset.id);
-      if (it && it.kind === 'text') {
-        void navigator.clipboard.writeText(it.text);
-        status('Copied text to system clipboard.');
-      }
-    });
-  });
-
-  list.querySelectorAll<HTMLButtonElement>('.clip-dl').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const it = clipItems.find((x) => x.id === btn.dataset.id);
-      if (it && it.kind === 'file') {
-        download(new Blob([it.bytes as BlobPart], { type: it.mime }), it.name);
-      }
-    });
-  });
-
-  list.querySelectorAll<HTMLButtonElement>('.clip-del').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const idx = clipItems.findIndex((x) => x.id === btn.dataset.id);
-      if (idx !== -1) {
-        const [removed] = clipItems.splice(idx, 1);
-        if (removed.kind === 'file') removed.bytes.fill(0);
-        renderClipboard();
-      }
-    });
-  });
 }
