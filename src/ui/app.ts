@@ -201,6 +201,20 @@ function layout(): string {
         <h3>Clipboard Status</h3>
         <div id="clip-summary"><p class="muted">0 items in memory.</p></div>
       </section>
+      <section class="panel">
+        <h3>Sync Across Devices (Same Wi-Fi)</h3>
+        <p class="muted small">Direct peer-to-peer (WebRTC). Files &amp; text travel directly between devices on your Wi-Fi — nothing touches a server.</p>
+        <div id="p2p-status" class="small" style="margin: 8px 0; font-weight: 600;">Not connected</div>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <button id="p2p-host" class="primary" type="button">1. Create Room Code (Host)</button>
+          <textarea id="p2p-code" rows="3" placeholder="Paste room / reply code here..." style="width:100%; padding:8px; border-radius:6px; border:1px solid rgba(255,255,255,0.15); background:rgba(0,0,0,0.25); color:inherit; font-family:monospace; font-size:11px;"></textarea>
+          <div style="display:flex; gap:6px;">
+            <button id="p2p-join" type="button" style="flex:1;">2. Join &amp; Get Reply</button>
+            <button id="p2p-accept" type="button" style="flex:1;">3. Connect</button>
+          </div>
+          <button id="p2p-copy-code" type="button" style="display:none;">Copy Code</button>
+        </div>
+      </section>
     </aside>
   </main>
 
@@ -876,26 +890,30 @@ function wireClipboard(): void {
   const clearAllBtn = $('#clip-clear-all');
   if (!main) return;
 
-  const addText = (raw: string) => {
+  const addText = (raw: string, fromPeer = false) => {
     const text = raw.trim();
     if (!text) return;
     clipItems.unshift({ id: newId(), kind: 'text', text, createdAt: Date.now() });
     renderClipboard();
-    status('Text added to ephemeral clipboard.');
+    if (!fromPeer) sendToPeer({ kind: 'text', text });
+    status(fromPeer ? 'Received text from peer device.' : 'Text added to ephemeral clipboard.');
   };
 
-  const addFile = async (file: File) => {
+  const addFile = async (file: File, fromPeer = false) => {
     const bytes = new Uint8Array(await file.arrayBuffer());
+    const name = file.name || `pasted-${Date.now()}`;
+    const mime = file.type || 'application/octet-stream';
     clipItems.unshift({
       id: newId(),
       kind: 'file',
-      name: file.name || `pasted-${Date.now()}`,
-      mime: file.type || 'application/octet-stream',
+      name,
+      mime,
       bytes,
       createdAt: Date.now(),
     });
     renderClipboard();
-    status(`Added ${file.name || 'file'} to ephemeral clipboard.`);
+    if (!fromPeer) sendFileToPeer(name, mime, bytes);
+    status(fromPeer ? `Received ${name} from peer device.` : `Added ${name} to ephemeral clipboard.`);
   };
 
   fileInput?.addEventListener('change', () => {
@@ -957,6 +975,155 @@ function wireClipboard(): void {
   });
 
   renderClipboard();
+  wireP2P(
+    (text) => addText(text, true),
+    (name, mime, bytes) => {
+      clipItems.unshift({ id: newId(), kind: 'file', name, mime, bytes, createdAt: Date.now() });
+      renderClipboard();
+      status(`Received ${name} from peer device.`);
+    },
+  );
+}
+
+/* --------------------------- WebRTC P2P Same-WiFi Sync ---------------------------- */
+
+let peerConn: RTCPeerConnection | null = null;
+let dataChannel: RTCDataChannel | null = null;
+
+function sendToPeer(payload: { kind: 'text'; text: string }): void {
+  if (dataChannel && dataChannel.readyState === 'open') {
+    dataChannel.send(JSON.stringify(payload));
+  }
+}
+
+function sendFileToPeer(name: string, mime: string, bytes: Uint8Array): void {
+  if (!dataChannel || dataChannel.readyState !== 'open') return;
+  const CHUNK = 16384;
+  const id = newId();
+  dataChannel.send(JSON.stringify({ kind: 'file-start', id, name, mime, size: bytes.byteLength }));
+  for (let i = 0; i < bytes.byteLength; i += CHUNK) {
+    const slice = bytes.slice(i, i + CHUNK);
+    let bin = '';
+    for (let j = 0; j < slice.length; j++) bin += String.fromCharCode(slice[j]);
+    dataChannel.send(JSON.stringify({ kind: 'file-chunk', id, b64: btoa(bin) }));
+  }
+  dataChannel.send(JSON.stringify({ kind: 'file-end', id }));
+}
+
+function wireP2P(
+  onText: (text: string) => void,
+  onFile: (name: string, mime: string, bytes: Uint8Array) => void,
+): void {
+  const hostBtn = $('#p2p-host');
+  const joinBtn = $('#p2p-join');
+  const acceptBtn = $('#p2p-accept');
+  const copyBtn = $('#p2p-copy-code');
+  const codeBox = $('#p2p-code') as HTMLTextAreaElement | null;
+  const statusEl = $('#p2p-status');
+
+  const setP2PStatus = (msg: string) => {
+    if (statusEl) statusEl.textContent = msg;
+  };
+
+  const incomingFiles = new Map<string, { name: string; mime: string; chunks: Uint8Array[] }>();
+
+  const setupChannel = (dc: RTCDataChannel) => {
+    dataChannel = dc;
+    dc.onopen = () => setP2PStatus('Connected (Same Wi-Fi P2P)');
+    dc.onclose = () => setP2PStatus('Disconnected');
+    dc.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data as string);
+        if (msg.kind === 'text') {
+          onText(msg.text);
+        } else if (msg.kind === 'file-start') {
+          incomingFiles.set(msg.id, { name: msg.name, mime: msg.mime, chunks: [] });
+        } else if (msg.kind === 'file-chunk') {
+          const entry = incomingFiles.get(msg.id);
+          if (entry) {
+            const bin = atob(msg.b64);
+            const arr = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+            entry.chunks.push(arr);
+          }
+        } else if (msg.kind === 'file-end') {
+          const entry = incomingFiles.get(msg.id);
+          if (entry) {
+            const total = entry.chunks.reduce((s, c) => s + c.length, 0);
+            const merged = new Uint8Array(total);
+            let offset = 0;
+            for (const c of entry.chunks) {
+              merged.set(c, offset);
+              offset += c.length;
+            }
+            incomingFiles.delete(msg.id);
+            onFile(entry.name, entry.mime, merged);
+          }
+        }
+      } catch {
+        // ignore malformed
+      }
+    };
+  };
+
+  const waitIce = (pc: RTCPeerConnection) =>
+    new Promise<void>((resolve) => {
+      if (pc.iceGatheringState === 'complete') return resolve();
+      const check = () => {
+        if (pc.iceGatheringState === 'complete') {
+          pc.removeEventListener('icegatheringstatechange', check);
+          resolve();
+        }
+      };
+      pc.addEventListener('icegatheringstatechange', check);
+      setTimeout(resolve, 2500);
+    });
+
+  hostBtn?.addEventListener('click', async () => {
+    peerConn?.close();
+    peerConn = new RTCPeerConnection({ iceServers: [] });
+    setupChannel(peerConn.createDataChannel('docshift-clip'));
+    setP2PStatus('Generating room code...');
+    const offer = await peerConn.createOffer();
+    await peerConn.setLocalDescription(offer);
+    await waitIce(peerConn);
+    if (codeBox && peerConn.localDescription) {
+      codeBox.value = btoa(JSON.stringify(peerConn.localDescription));
+      if (copyBtn) copyBtn.style.display = 'block';
+      setP2PStatus('Share code with other device, then paste its reply');
+    }
+  });
+
+  joinBtn?.addEventListener('click', async () => {
+    if (!codeBox?.value.trim()) return;
+    peerConn?.close();
+    peerConn = new RTCPeerConnection({ iceServers: [] });
+    peerConn.ondatachannel = (e) => setupChannel(e.channel);
+    const offer = JSON.parse(atob(codeBox.value.trim()));
+    await peerConn.setRemoteDescription(offer);
+    const answer = await peerConn.createAnswer();
+    await peerConn.setLocalDescription(answer);
+    await waitIce(peerConn);
+    if (peerConn.localDescription) {
+      codeBox.value = btoa(JSON.stringify(peerConn.localDescription));
+      if (copyBtn) copyBtn.style.display = 'block';
+      setP2PStatus('Send this reply code back to Host');
+    }
+  });
+
+  acceptBtn?.addEventListener('click', async () => {
+    if (!peerConn || !codeBox?.value.trim()) return;
+    const answer = JSON.parse(atob(codeBox.value.trim()));
+    await peerConn.setRemoteDescription(answer);
+    setP2PStatus('Connecting...');
+  });
+
+  copyBtn?.addEventListener('click', () => {
+    if (codeBox?.value) {
+      void navigator.clipboard.writeText(codeBox.value);
+      status('Room code copied.');
+    }
+  });
 }
 
 function renderClipboard(): void {
