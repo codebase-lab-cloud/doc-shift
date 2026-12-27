@@ -42,7 +42,6 @@ function isSameOrigin(url: string): boolean {
   try {
     const u = new URL(url, location.href);
     if (u.protocol === 'blob:' || u.protocol === 'data:') return true; // in-memory, no network
-    if (u.origin === 'https://ntfy.sh') return true; // ephemeral WebRTC signaling only
     return u.origin === location.origin;
   } catch {
     return false;
